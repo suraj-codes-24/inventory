@@ -118,6 +118,24 @@ The URL names the **resource** (`/products`, `/products/{product_id}`), and the 
 
 ---
 
-## 11. Current Status & Next Step
-- **Done:** Setup (`venv`, `requirements.txt`), Stages 1–4 (Products CRUD, Add/Sell stock, Inventory tracking), Stage 5 (Modular `app/` package & `APIRouter` architecture with all 12 endpoints verified).
-- **Next:** Push Stage 5 milestone to GitHub (with `.gitignore`), then start **Stage 6 — PostgreSQL** (DB choice + `sqlalchemy` / `psycopg2-binary` + `database.py` & `models.py`).
+## 11. Git & GitHub Workflow
+- **The 4 zones:** `Working Folder` (disk) → `Staging Area` (packing box) → `Local Repo (.git)` (saved snapshots on PC) → `Remote (GitHub)` (online copy).
+- **`.gitignore`:** Filter list telling Git what to skip.
+  - **Ignore:** `venv/`, `__pycache__/`, `*.pyc`, `.env` (secrets/passwords).
+  - **Keep tracked:** `requirements.txt` (needed to rebuild `venv/` anywhere).
+- **One-time repo setup:**
+  - `git init` — creates `.git/` and starts tracking the folder.
+  - `git branch -M main` — renames the default branch to `main`.
+  - `git remote add origin <URL>` — saves `origin` as a short nickname for the GitHub repo URL.
+  - `git push -u origin main` — pushes `main` and permanently links local `main` to `origin/main` (`-u`).
+- **Daily Git loop:**
+  1. `git status` — inspect modified/untracked files before staging.
+  2. `git add .` — move all non-ignored changes into the Staging Area.
+  3. `git commit -m "..."` — save a numbered snapshot in local `.git` with a message (`-m`).
+  4. `git push` — upload committed snapshots to GitHub (no `-u origin main` needed after the first push).
+
+---
+
+## 12. Current Status & Next Step
+- **Done:** Setup (`venv`, `requirements.txt`), Stages 1–4 (Products CRUD, Add/Sell stock, Inventory tracking), Stage 5 (Modular `app/` package & `APIRouter` architecture), Stage 5 pushed to GitHub (`suraj-codes-24/inventory`).
+- **Next:** Fix `.gitignore` to track `requirements.txt` (and ignore `.env`) + push update, then start **Stage 6 — PostgreSQL** (DB choice + `sqlalchemy` / `psycopg2-binary` + `database.py` & `models.py`).
