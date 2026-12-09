@@ -1,5 +1,7 @@
-from pydantic import Field,BaseModel
 from typing import Optional
+
+from pydantic import BaseModel, Field
+
 
 class ProductCreate(BaseModel):
     name: str

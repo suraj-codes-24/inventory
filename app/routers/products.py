@@ -1,71 +1,71 @@
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
-from fastapi import APIRouter,HTTPException,Depends
-from app.schemas import (
-    ProductUpdate,
-    ProductCreate
-)
+
 from app.database import get_db
-from app.models import Product,StockHistory
+from app.models import Product, StockHistory
+from app.schemas import ProductCreate, ProductUpdate
 
-router =APIRouter()
-
-
+router = APIRouter()
 
 
 @router.post("/products")
-def create_product(product: ProductCreate,db:Session=Depends(get_db)):
-    new_product=Product(**product.model_dump())
+def create_product(product: ProductCreate, db: Session = Depends(get_db)):
+    new_product = Product(**product.model_dump())
     db.add(new_product)
     db.flush()
-    stock_his=StockHistory(product_id=new_product.id, action="created", quantity_changed=product.quantity, prev_quantity=0, new_quantity=product.quantity)
-    db.add(stock_his)
+    history_entry = StockHistory(
+        product_id=new_product.id,
+        action="created",
+        quantity_changed=product.quantity,
+        prev_quantity=0,
+        new_quantity=product.quantity,
+    )
+    db.add(history_entry)
     db.commit()
     db.refresh(new_product)
     return new_product
 
 
 @router.get("/products/{product_id}")
-def get_product(product_id: int,db:Session=Depends(get_db)):
-    product=db.query(Product).filter(Product.id == product_id).first()
-
+def get_product(product_id: int, db: Session = Depends(get_db)):
+    product = db.query(Product).filter(Product.id == product_id).first()
     if product is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Product not found"
-        )
+        raise HTTPException(status_code=404, detail="Product not found")
     else:
         return product
 
 
 @router.get("/products")
-def get_all_products(db:Session=Depends(get_db)):
+def get_all_products(db: Session = Depends(get_db)):
     return db.query(Product).all()
 
 
 @router.patch("/products/{product_id}")
-def update_product(product_id: int, product: ProductUpdate,db:Session=Depends(get_db)):
-    curr_prod=db.query(Product).filter(Product.id==product_id).first()
-    if curr_prod is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Product not found"
-        )
+def update_product(
+    product_id: int,
+    product: ProductUpdate,
+    db: Session = Depends(get_db),
+):
+    current_product = db.query(Product).filter(Product.id == product_id).first()
+    if current_product is None:
+        raise HTTPException(status_code=404, detail="Product not found")
     else:
         if product.price is not None:
-            curr_prod.price=product.price
+            current_product.price = product.price
         if product.name is not None:
-            curr_prod.name=product.name
+            current_product.name = product.name
     db.commit()
-    db.refresh(curr_prod)
-    return curr_prod
+    db.refresh(current_product)
+    return current_product
 
 
 @router.delete("/products/{product_id}")
-def delete_product(product_id: int,db:Session=Depends(get_db)):
-    curr_prod=db.query(Product).filter(Product.id==product_id).first()
-    if curr_prod is None:
+def delete_product(product_id: int, db: Session = Depends(get_db)):
+    current_product = db.query(Product).filter(Product.id == product_id).first()
+    if current_product is None:
         raise HTTPException(status_code=404, detail="Product not found")
     else:
-        db.delete(curr_prod)
+        db.delete(current_product)
         db.commit()
         return {"message": "Product deleted successfully"}
+
