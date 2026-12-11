@@ -2,15 +2,21 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.auth import require_role
 from app.database import get_db
-from app.models import Product, StockHistory
+from app.models import Product, StockHistory, User
 from app.schemas import StockChange
 
 router = APIRouter()
 
 
 @router.post("/products/{product_id}/add")
-def add_stock(product_id: int, stock: StockChange, db: Session = Depends(get_db)):
+def add_stock(
+    product_id: int,
+    stock: StockChange,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_role(["employee", "admin"])),
+):
     current_product = db.query(Product).filter(Product.id == product_id).first()
     if current_product is not None:
         prev_quantity = current_product.quantity
@@ -35,7 +41,12 @@ def add_stock(product_id: int, stock: StockChange, db: Session = Depends(get_db)
 
 
 @router.post("/products/{product_id}/sell")
-def sell_stock(product_id: int, stock: StockChange, db: Session = Depends(get_db)):
+def sell_stock(
+    product_id: int,
+    stock: StockChange,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_role(["employee", "admin"])),
+):
     current_product = db.query(Product).filter(Product.id == product_id).first()
     if current_product is not None:
         prev_quantity = current_product.quantity
@@ -66,6 +77,7 @@ def sell_stock(product_id: int, stock: StockChange, db: Session = Depends(get_db
 def get_low_stock_products(
     threshold: int = Query(default=10, ge=0),
     db: Session = Depends(get_db),
+    current_user: User = Depends(require_role(["employee", "admin"])),
 ):
     low_products = db.query(Product).filter(Product.quantity <= threshold).all()
     return low_products
@@ -75,6 +87,7 @@ def get_low_stock_products(
 def get_stock_history(
     limit: int = Query(default=4, gt=0),
     db: Session = Depends(get_db),
+    current_user: User = Depends(require_role(["employee", "admin"])),
 ):
     history_entries = (
         db.query(StockHistory)
@@ -86,7 +99,11 @@ def get_stock_history(
 
 
 @router.get("/inventory/{product_id}/history")
-def get_product_history(product_id: int, db: Session = Depends(get_db)):
+def get_product_history(
+    product_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_role(["employee", "admin"])),
+):
     current_product = db.query(Product).filter(Product.id == product_id).first()
     if current_product is None:
         raise HTTPException(status_code=404, detail="Product not found")
@@ -100,7 +117,10 @@ def get_product_history(product_id: int, db: Session = Depends(get_db)):
 
 
 @router.get("/inventory/summary")
-def get_inventory_summary(db: Session = Depends(get_db)):
+def get_inventory_summary(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_role(["employee", "admin"])),
+):
     total_products = db.query(func.count(Product.id)).scalar()
     total_stock = db.query(func.sum(Product.quantity)).scalar() or 0
     total_units_added = (
@@ -121,4 +141,3 @@ def get_inventory_summary(db: Session = Depends(get_db)):
         "total_units_added": total_units_added,
         "total_units_sold": total_units_sold,
     }
-

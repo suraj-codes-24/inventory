@@ -29,3 +29,10 @@ class StockHistory(Base):
     new_quantity = Column(Integer, nullable=False)
     timestamp = Column(DateTime, default=datetime.now, nullable=False)
 
+class User(Base):
+    __tablename__ = "users"
+
+    id = Column(Integer, primary_key=True, index=True)
+    username = Column(String, nullable=False, unique=True)
+    hashed_password = Column(String, nullable=False)
+    role = Column(String, nullable=False, default="customer")

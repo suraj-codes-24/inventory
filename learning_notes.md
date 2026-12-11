@@ -133,9 +133,79 @@ The URL names the **resource** (`/products`, `/products/{product_id}`), and the 
   2. `git add .` — move all non-ignored changes into the Staging Area.
   3. `git commit -m "..."` — save a numbered snapshot in local `.git` with a message (`-m`).
   4. `git push` — upload committed snapshots to GitHub (no `-u origin main` needed after the first push).
+- **Q&A & lessons learned while practicing Git:**
+  - *Staging only specific files:* list filenames separated by spaces (`git add file1 file2`) instead of `.` (unstaged edits stay safe locally; `git restore --staged <file>` unstages without deleting edits).
+  - *`git push main` vs `git push`:* `git push` expects `<remote> <branch>` (`git push origin main`), so passing one word makes Git treat `"main"` as the remote name.
+  - *Folder scope trap:* running `git add .` from inside a subfolder (like `app/`) skips modified files in parent folders (`../main.py`, `../requirements.txt`)—always run `git status` and `git add .` from the repo root (`inventory-api/`).
+  - *Deleting tracked files:* `Remove-Item <file>` deletes on disk (`git add .` stages the deletion); `git rm <file>` deletes and stages in one step.
 
 ---
 
-## 12. Current Status & Next Step
-- **Done:** Setup (`venv`, `requirements.txt`), Stages 1–4 (Products CRUD, Add/Sell stock, Inventory tracking), Stage 5 (Modular `app/` package & `APIRouter` architecture), Stage 5 pushed to GitHub (`suraj-codes-24/inventory`).
-- **Next:** Fix `.gitignore` to track `requirements.txt` (and ignore `.env`) + push update, then start **Stage 6 — PostgreSQL** (DB choice + `sqlalchemy` / `psycopg2-binary` + `database.py` & `models.py`).
+## 12. PostgreSQL & SQLAlchemy (Stage 6)
+- **Why PostgreSQL + Local Docker choice:**
+  - Replaces temporary in-memory dicts/lists (`app/storage.py`) with persistent tables on disk.
+  - Running `postgres:17` in local Docker (`-p 5432:5432`, `-v inventory_pgdata:/var/lib/postgresql/data`) keeps FastAPI running normally in `(venv)` offline without Windows installer clutter (pinning `:17` preserves `/var/lib/postgresql/data`, which changed in Postgres 18+). App deployment stays Stage 8!
+  - `psql` essentials: `\dt` lists tables, `\d <table>` inspects columns/keys, `\q` exits, and SQL statements require a trailing `;` (without `;`, `psql` waits with `inventory_db-#`).
+- **Python DB stack & `.env`:**
+  - `sqlalchemy` (ORM), `psycopg[binary]` (Psycopg v3 driver for Python 3.13 using `postgresql+psycopg://`), and `python-dotenv` (`load_dotenv()` + `os.getenv("DATABASE_URL")` so credentials stay in `.env`, out of GitHub).
+- **Connection layer (`app/database.py`):**
+  - `engine` (connection pool), `SessionLocal` (`autocommit=False` so transactions save only on explicit `db.commit()`), `Base(DeclarativeBase)`.
+  - **Q: What is the logic behind `get_db()`?**
+    - Each API request needs its own isolated DB session (not one shared global session that would mix concurrent transactions or leak connections on errors).
+    - `get_db()` opens `db = SessionLocal()`, uses `try: yield db` to lend the session and pause while the route executes, and `finally: db.close()` guarantees cleanup even if the route raises `404`/`400`.
+    - Must sit in the route's **parameters** (`db: Session = Depends(get_db)`), never inside the function body (otherwise FastAPI never calls `get_db()`).
+- **Tables & Foreign Keys (`app/models.py` vs `app/schemas.py`):**
+  - `schemas.py` (Pydantic) = API JSON validation; `models.py` (SQLAlchemy) = real SQL tables (`Product`, `StockHistory`).
+  - `ForeignKey("products.id", ondelete="SET NULL")` + `nullable=True`: deleting a product sets `product_id` to `NULL` on old history rows instead of crashing or losing sales totals in `/inventory/summary`.
+  - `default=datetime.now` (no `()`) evaluates fresh per row instead of freezing at server startup time.
+  - **DB bug caught in `psql`:** `Base.metadata.create_all(bind=engine)` only creates missing tables—it **never** renames/alters columns on existing tables! When old column names (`Product_id`, `new_changed`) were created on an early boot, we ran `DROP TABLE stock_history;` in `psql` and restarted Uvicorn so `create_all()` rebuilt it cleanly.
+- **SQLAlchemy Queries, `flush`, `refresh` & Q&A:**
+  - `Product(**product.model_dump())` unpacks dict keys into keyword args; `db.flush()` runs `INSERT` inside the transaction so Postgres generates `new_product.id` before adding `StockHistory`, and one `db.commit()` saves both permanently.
+  - **Q: When `db.commit()` runs, is the object destroyed or `None`, and why `db.refresh()`?**
+    - Neither—because `expire_on_commit=True`, `db.commit()` clears cached attributes ("expired") so Python won't trust stale data. Reading attributes while `db` is open triggers a silent `SELECT`; calling `db.refresh(...)` reloads all DB columns (including generated `id`/timestamps) upfront before returning an ORM object (preventing `DetachedInstanceError` after `db.close()`). Optional if returning a plain dict of values saved before `commit()`.
+  - **Q: How to fetch the last N history entries without Python `[-limit:]` slicing?**
+    - Chain `.order_by(StockHistory.id.desc()).limit(limit).all()` so Postgres sorts descending and returns only `limit` rows directly.
+  - **SQL aggregation & empty tables:** `func` is imported from `sqlalchemy` (not `sqlalchemy.orm`), and `func.sum(...).scalar() or 0` is needed because SQL `SUM()` returns `NULL` (`None`) when 0 rows match.
+
+---
+
+## 13. Users, Auth Concepts & Setup (Stage 7 — Steps 1 & 2)
+- **Authentication (`401`) vs Authorization (`403`):**
+  - **`401 Unauthorized`:** missing, invalid, or expired token (*"Who are you? Log in first!"*).
+  - **`403 Forbidden`:** valid login, **but** wrong role (*"Customers can't delete products!"*).
+- **Password hashing (`pwdlib[argon2]`) vs encryption:**
+  - Hashing is **one-way** (cannot be decrypted back) and mixes a random per-user **salt** with memory-hard Argon2 math, so identical passwords store different hashes.
+- **JWT tokens (`pyjwt`) + `SECRET_KEY`:**
+  - Three dot-separated parts (`header.payload.signature`). Base64 payload (`sub`, `role`, `exp` in UTC) is readable—**never** put passwords inside it! Tampering breaks the signature verified by `.env`'s `SECRET_KEY` (generated via `secrets.token_hex(32)`).
+- **OAuth2 & `/docs` Authorize (`python-multipart`):**
+  - `OAuth2PasswordBearer(tokenUrl="/auth/login")` reads `Authorization: Bearer <token>` headers and enables the `/docs` padlock; login uses form fields via `OAuth2PasswordRequestForm`.
+- **User table (`app/models.py`) & User schemas (`app/schemas.py`):**
+  - `User` table (`users`): auto-generated `id`, `username` (`unique=True`, `nullable=False`), `hashed_password` (`nullable=False`), `role` (`default="customer"`).
+  - Always use Python **`False`** (never `sqlalchemy.false`) for `nullable=False`.
+  - **Keep DB queries & `Depends(get_db)` out of `schemas.py`:** FastAPI only injects `Depends` in route/dependency functions—duplicate-username checks belong in the router (`400`/`409`).
+  - Use **`Literal["admin", "customer", "employee"]`** for strict role validation in Pydantic.
+  - **Split Input vs Output schemas:** `UserCreate` accepts `password`; `UserResponse` (`ConfigDict(from_attributes=True)`) returns only `id`, `username`, `role` so `hashed_password` never leaks in responses; `Token` returns `access_token` and `token_type`.
+- **Docker / `psql` reminder:** Start `docker start inventory-postgres` when resuming after a reboot; always pass `-d inventory_db` (`psql -U suku -d inventory_db`), since omitting `-d` makes `psql` look for a database matching your username (`suku`).
+
+---
+
+## 14. Security Engine & Auth Router (Stage 7 — Steps 3 & 4)
+- **Security module (`app/auth.py`):**
+  - Load `SECRET_KEY` from `.env` (crash at startup if missing) and convert `ACCESS_TOKEN_EXPIRE_MINUTES` via `int(...)` (env vars are strings).
+  - Use `PasswordHash.recommended()` (`pwdlib` Argon2): `.hash(plain)` at register and `.verify(plain, hashed)` at login.
+  - Use `OAuth2PasswordBearer(tokenUrl="/auth/login")` (not `OAuth2AuthorizationCodeBearer`) to extract `Bearer` tokens and power the `/docs` padlock.
+  - **`create_access_token`:** use `data.copy()`, set `"exp"` with `datetime.timezone.utc` (never `time.timezone`!), and note `jwt.encode(..., algorithm=ALGORITHM)` takes a **string** while `jwt.decode(..., algorithms=[ALGORITHM])` takes a **list**.
+  - **`get_current_user`:** decodes JWT inside `try / except jwt.InvalidTokenError`, reads `decoded.get("sub")`, queries live `User` in Postgres (so deleted/modified accounts fail), and raises `401` on any failure.
+  - **`require_role(allowed_roles)` closure:** returns `role_checker` **without `()`** so `Depends(require_role([...]))` checks `current_user.role` per request (`403 Forbidden` if unauthorized).
+- **Auth endpoints (`app/routers/auth.py`):**
+  - `POST /auth/register` (`response_model=UserResponse`): checks duplicate username (`400`), hashes password, saves `User`, and strips `hashed_password` from the response.
+  - `POST /auth/login` (`response_model=Token`): uses `OAuth2PasswordRequestForm` (`username`, `password`, plus optional `grant_type`, `scopes`, `client_id`, `client_secret`), returns the same vague `401` for wrong user or wrong password, and returns `{"access_token": ..., "token_type": "Bearer"}`.
+- **Q&A from building `auth.py` & `routers/auth.py`:**
+  - *`db: Session = Depends(get_db)` vs `form_data: OAuth2PasswordRequestForm = Depends()`:* `:` is only a type hint; `=` is FastAPI's `Depends` hook. Leaving `Depends()` empty tells FastAPI to use the left-hand type (`OAuth2PasswordRequestForm`) directly—which only parses/validates form fields, while `db` is still needed to check Postgres & password hash.
+  - *Why `headers={"WWW-Authenticate": "Bearer"}` on `401`?* Standard HTTP/OAuth2 header telling clients the endpoint expects a `Bearer` token.
+
+---
+
+## 15. Current Status & Next Step
+- **Done:** Stages 1–6 and Stage 7 Steps 1–4 (`models.py`, `schemas.py`, `auth.py`, `routers/auth.py`, wired in `main.py`).
+- **Next:** **Stage 7, Step 5 — Protect routes by role:** attach `Depends(require_role([...]))` to `products.py` and `inventory.py`, test the `/docs` **Authorize** padlock with `admin`/`employee`/`customer` accounts, then move to **Stage 8 (Concurrency, Redis Caching & Docker)**!
